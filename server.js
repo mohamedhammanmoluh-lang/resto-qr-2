@@ -1,0 +1,62 @@
+const express=require("express"),path=require("path"),fs=require("fs"),crypto=require("crypto");
+const PORT=process.env.PORT||3000,ADMIN=process.env.ADMIN_PIN||"1234",STAFF=process.env.STAFF_PIN||"0000";
+const FILE=path.join(process.env.DATA_DIR||__dirname,"data.json");
+let pool=null;
+if(process.env.DATABASE_URL){const{Pool}=require("pg");pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false}})}
+let S={tables:20,orders:[],menu:[
+ {id:"poulet",name:"Poulet braisé",price:3500,cat:"Plats",soldout:false},
+ {id:"poisson",name:"Poisson braisé",price:4000,cat:"Plats",soldout:false},
+ {id:"alloco",name:"Alloco",price:1500,cat:"Accompagnements",soldout:false},
+ {id:"bissap",name:"Bissap",price:500,cat:"Boissons",soldout:false}]};
+async function load(){try{
+ if(pool){await pool.query("create table if not exists kv(id int primary key, v jsonb)");await pool.query("create table if not exists photos(id text primary key, data bytea)");const r=await pool.query("select v from kv where id=1");if(r.rows[0])S=r.rows[0].v}
+ else if(fs.existsSync(FILE))S=JSON.parse(fs.readFileSync(FILE,"utf8"))}catch(e){console.error("load",e.message)}}
+async function save(){try{
+ S.orders=S.orders.slice(-1500);
+ if(pool)await pool.query("insert into kv(id,v) values(1,$1) on conflict(id) do update set v=$1",[JSON.stringify(S)]);
+ else fs.writeFileSync(FILE,JSON.stringify(S))}catch(e){console.error("save",e.message)}}
+const PDIR=path.join(process.env.DATA_DIR||__dirname,"photos"),safe=id=>/^[\w-]{1,40}$/.test(id);
+async function putPhoto(id,buf){if(pool)await pool.query("insert into photos(id,data) values($1,$2) on conflict(id) do update set data=$2",[id,buf]);else{fs.mkdirSync(PDIR,{recursive:true});fs.writeFileSync(path.join(PDIR,id+".jpg"),buf)}}
+async function getPhoto(id){if(pool){const r=await pool.query("select data from photos where id=$1",[id]);return r.rows[0]&&r.rows[0].data}const f=path.join(PDIR,id+".jpg");return fs.existsSync(f)?fs.readFileSync(f):null}
+async function delPhoto(id){if(pool)await pool.query("delete from photos where id=$1",[id]);else{const f=path.join(PDIR,id+".jpg");if(fs.existsSync(f))fs.unlinkSync(f)}}
+const clients=new Set(),ping=()=>clients.forEach(r=>r.write("data: change\n\n"));
+setInterval(()=>clients.forEach(r=>r.write(": hb\n\n")),25000);
+const changed=async()=>{await save();ping()};
+const app=express();app.use(express.json({limit:"50kb"}));app.use(express.static(path.join(__dirname,"public")));
+app.get("/health",(q,r)=>r.send("ok"));
+app.get("/events",(q,r)=>{r.set({"Content-Type":"text/event-stream","Cache-Control":"no-cache",Connection:"keep-alive"});r.flushHeaders();r.write("retry: 3000\n\n");clients.add(r);q.on("close",()=>clients.delete(r))});
+const pin=q=>q.get("x-pin")||"";
+const staff=(q,r,n)=>[STAFF,ADMIN].includes(pin(q))?n():r.status(401).json({error:"Code incorrect"});
+const admin=(q,r,n)=>pin(q)===ADMIN?n():r.status(401).json({error:"Code admin incorrect"});
+const hits=new Map();
+app.get("/api/menu",(q,r)=>r.json({tables:S.tables,menu:S.menu}));
+app.get("/api/orders/table/:n",(q,r)=>r.json(S.orders.filter(o=>o.table===+q.params.n&&o.status!=="served").slice(-3).map(({id,total,status})=>({id,total,status}))));
+app.post("/api/orders",async(q,r)=>{
+ const now=Date.now(),k=q.ip,h=(hits.get(k)||[]).filter(t=>now-t<60000);
+ if(h.length>=6)return r.status(429).json({error:"Trop de commandes, patientez une minute"});
+ const t=+q.body.table,its=Array.isArray(q.body.items)?q.body.items:[];
+ if(!(t>=1&&t<=S.tables))return r.status(400).json({error:"Table invalide"});
+ const lines=[];let total=0;
+ for(const i of its){const m=S.menu.find(x=>x.id===i.id),n=Math.floor(+i.q);
+  if(!m||m.soldout||!(n>=1&&n<=20))return r.status(400).json({error:"Plat indisponible"});
+  lines.push({n:m.name,q:n,p:m.price});total+=m.price*n}
+ if(!lines.length)return r.status(400).json({error:"Commande vide"});
+ h.push(now);hits.set(k,h);
+ S.orders.push({id:crypto.randomUUID(),table:t,items:lines,total,status:"new",ts:now});await changed();r.json({ok:true})});
+app.get("/api/staff/orders",staff,(q,r)=>r.json(S.orders.slice(-400)));
+app.post("/api/staff/orders/:id/status",staff,async(q,r)=>{const o=S.orders.find(x=>x.id===q.params.id);
+ if(!o||!["new","prep","ready","served"].includes(q.body.status))return r.status(400).json({error:"Invalide"});
+ o.status=q.body.status;await changed();r.json({ok:true})});
+app.put("/api/admin/tables",admin,async(q,r)=>{S.tables=Math.min(300,Math.max(1,Math.floor(+q.body.tables)||1));await changed();r.json({ok:true})});
+app.post("/api/admin/menu",admin,async(q,r)=>{const{name,price,cat}=q.body;if(!name||!(+price>=0))return r.status(400).json({error:"Invalide"});
+ S.menu.push({id:crypto.randomUUID().slice(0,8),name:String(name).slice(0,60),price:+price,cat:String(cat||"Plats").slice(0,30),soldout:false});await changed();r.json({ok:true})});
+app.put("/api/admin/menu/:id",admin,async(q,r)=>{const m=S.menu.find(x=>x.id===q.params.id);if(!m)return r.status(404).json({error:"Introuvable"});
+ if(q.body.price!==undefined)m.price=+q.body.price;if(q.body.soldout!==undefined)m.soldout=!!q.body.soldout;await changed();r.json({ok:true})});
+app.get("/api/photo/:id",async(q,r)=>{if(!safe(q.params.id))return r.sendStatus(400);try{const b=await getPhoto(q.params.id);if(!b)return r.sendStatus(404);r.set({"Content-Type":"image/jpeg","Cache-Control":"public, max-age=31536000, immutable"});r.send(b)}catch(e){r.sendStatus(500)}});
+app.put("/api/admin/menu/:id/photo",admin,express.raw({type:"image/jpeg",limit:"900kb"}),async(q,r)=>{const m=S.menu.find(x=>x.id===q.params.id),b=q.body;
+ if(!m||!safe(m.id)||!Buffer.isBuffer(b)||b.length<100||b[0]!==0xFF||b[1]!==0xD8)return r.status(400).json({error:"Photo invalide"});
+ await putPhoto(m.id,b);m.photo=Date.now();await changed();r.json({ok:true})});
+app.delete("/api/admin/menu/:id/photo",admin,async(q,r)=>{const m=S.menu.find(x=>x.id===q.params.id);if(!m)return r.status(404).json({error:"Introuvable"});
+ await delPhoto(m.id);delete m.photo;await changed();r.json({ok:true})});
+app.delete("/api/admin/menu/:id",admin,async(q,r)=>{if(safe(q.params.id))await delPhoto(q.params.id).catch(()=>{});S.menu=S.menu.filter(x=>x.id!==q.params.id);await changed();r.json({ok:true})});
+load().then(()=>app.listen(PORT,()=>console.log("Resto QR sur le port "+PORT)));
