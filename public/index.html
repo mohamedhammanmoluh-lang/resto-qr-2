@@ -19,14 +19,15 @@ input{font:inherit;padding:9px;border-radius:10px;border:1px solid var(--bd);bac
 .bar{position:sticky;bottom:0;background:var(--bg);padding:10px 0}.bar .btn{width:100%;padding:14px;font-size:17px}
 .qrs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.qrc{text-align:center;background:#fff;color:#000;border-radius:12px;padding:10px}.qrc div{display:flex;justify-content:center}
 .ph{width:64px;height:64px;object-fit:cover;border-radius:12px;flex:none;background:var(--bd)}
+#alert{display:none;position:fixed;top:0;left:0;right:0;z-index:9;background:var(--rd);color:#fff;padding:18px;padding-top:calc(18px + env(safe-area-inset-top,0px));text-align:center;font-size:20px;font-weight:700;cursor:pointer}
 #msg{position:fixed;left:0;right:0;bottom:70px;text-align:center}#msg span{background:var(--tx);color:var(--bg);padding:8px 14px;border-radius:20px}
 @media print{nav,.noprint,h1,h2.noprint{display:none}body{background:#fff}}
-</style></head><body><main id="app"></main><div id="msg"></div>
-</head><body><main id="app"></main><div id="msg"></div>
+</style></head><body><div id="alert" onclick="this.style.display='none'"></div><main id="app"></main><div id="msg"></div>
+
 <script>
 const $=s=>document.querySelector(s),F=n=>Number(n).toLocaleString("fr-FR")+" FCFA";
 function el(t,a,...k){const e=document.createElement(t);for(const x in a||{}){if(x==="on")for(const ev in a.on)e.addEventListener(ev,a.on[ev]);else if(x==="cls")e.className=a[x];else e.setAttribute(x,a[x])}k.flat().forEach(c=>e.append(c==null?"":c));return e}
-let menu=[],tables=20,orders=[],mine=[],cart={},seen=new Set(),first=true;
+let menu=[],tables=20,orders=[],mine=[],cart={},seen=new Set(),seenN=new Set(),first=true,audio=null,snd=false,wl=null;
 const pin=()=>sessionStorage.getItem("pin")||"",view=()=>location.hash.slice(1)||"accueil",isStaff=()=>["cuisine","serveur","admin"].includes(view());
 const img=m=>m.photo?el("img",{cls:"ph",src:"/api/photo/"+m.id+"?v="+m.photo,alt:m.name,loading:"lazy"}):"";
 const toast=t=>{$("#msg").replaceChildren(el("span",{},t));setTimeout(()=>$("#msg").replaceChildren(),2500)};
@@ -36,11 +37,19 @@ const act=(p,o)=>api(p,o).then(refresh).catch(e=>toast(e.message));
 async function refresh(){try{const m=await api("/menu");menu=m.menu;tables=m.tables;const v=view();
  if(v.startsWith("menu-"))mine=await api("/orders/table/"+(+v.slice(5)||1));
  else if(isStaff()&&pin()){orders=await api("/staff/orders");
-  if(v==="serveur"&&!first&&orders.some(o=>o.status==="ready"&&!seen.has(o.id))){toast("Une commande est prête !");navigator.vibrate&&navigator.vibrate(200)}
-  orders.filter(o=>o.status==="ready").forEach(o=>seen.add(o.id));first=false}}catch(e){}
+  const nw=orders.filter(o=>o.status==="new"&&!seenN.has(o.id)),rd=orders.filter(o=>o.status==="ready"&&!seen.has(o.id));
+  if(!first){if(v==="cuisine"&&nw.length)notify("Nouvelle commande · Table "+nw.map(o=>o.table).join(", "));
+   if(v==="serveur"&&rd.length)notify("Table "+rd.map(o=>o.table).join(", ")+" · commande prête !")}
+  orders.forEach(o=>{if(o.status==="new")seenN.add(o.id);if(o.status==="ready")seen.add(o.id)});first=false}}catch(e){}
  if(!(document.activeElement&&document.activeElement.tagName==="INPUT"))render()}
 addEventListener("hashchange",()=>{cart={};refresh()});
 const es=new EventSource("/events");es.onmessage=refresh;
+function beep(n){if(!audio)return;for(let i=0;i<n;i++){const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*0.32;o.frequency.value=880;g.gain.value=0.3;o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+0.2)}}
+async function keepAwake(){try{if("wakeLock" in navigator)wl=await navigator.wakeLock.request("screen")}catch(e){}}
+function enableSound(){try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();audio.resume&&audio.resume()}catch(e){}snd=true;beep(1);keepAwake();render()}
+document.addEventListener("visibilitychange",()=>{if(snd&&document.visibilityState==="visible")keepAwake()});
+function notify(t){const a=$("#alert");a.textContent="🔔 "+t;a.style.display="block";beep(3);navigator.vibrate&&navigator.vibrate([200,100,200])}
+const soundBar=()=>snd?el("p",{cls:"mu"},"🔔 Son activé · écran maintenu allumé"):el("button",{cls:"btn p",style:"width:100%;margin:8px 0",on:{click:enableSound}},"🔔 Activer le son et garder l'écran allumé");
 function nav(){const v=view();return el("nav",{cls:"noprint"},[["accueil","Accueil"],["cuisine","Cuisine"],["serveur","Serveur"],["admin","Admin"]].map(([h,l])=>el("a",{href:"#"+h,cls:v===h?"on":""},l)))}
 function render(){const v=view();let c;
  if(v.startsWith("menu-"))c=client(+v.slice(5)||1);
@@ -62,11 +71,11 @@ function client(n){const cats=[...new Set(menu.map(m=>m.cat||"Plats"))];
  return out}
 const hm=t=>new Date(t).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}),st=(id,s)=>act("/staff/orders/"+id+"/status",{method:"POST",body:{status:s}});
 function cuisine(){const l=orders.filter(o=>o.status==="new"||o.status==="prep");
- return[el("h1",{},"Cuisine"),l.length?"":el("p",{cls:"mu"},"Aucune commande en attente."),...l.map(o=>el("div",{cls:"card "+o.status},
+ return[el("h1",{},"Cuisine"),soundBar(),l.length?"":el("p",{cls:"mu"},"Aucune commande en attente."),...l.map(o=>el("div",{cls:"card "+o.status},
   el("div",{cls:"row"},el("b",{},"Table "+o.table),el("span",{cls:"mu"},hm(o.ts))),...o.items.map(i=>el("div",{},i.q+" × "+i.n)),
   el("div",{style:"margin-top:8px"},o.status==="new"?el("button",{cls:"btn",on:{click:()=>st(o.id,"prep")}},"En préparation"):"",el("button",{cls:"btn p",style:"margin-left:6px",on:{click:()=>st(o.id,"ready")}},"Prête"))))]}
 function serveur(){const l=orders.filter(o=>o.status==="ready");
- return[el("h1",{},"Serveur"),l.length?"":el("p",{cls:"mu"},"Aucune commande à servir."),...l.map(o=>el("div",{cls:"card ready"},
+ return[el("h1",{},"Serveur"),soundBar(),l.length?"":el("p",{cls:"mu"},"Aucune commande à servir."),...l.map(o=>el("div",{cls:"card ready"},
   el("div",{cls:"row"},el("b",{},"Table "+o.table+" — à servir"),el("span",{cls:"mu"},hm(o.ts))),...o.items.map(i=>el("div",{},i.q+" × "+i.n)),
   el("button",{cls:"btn p",style:"margin-top:8px",on:{click:()=>st(o.id,"served")}},"Servie")))]}
 function admin(){const d0=new Date().setHours(0,0,0,0),td=orders.filter(o=>o.ts>=d0),sum=td.reduce((s,o)=>s+o.total,0);
