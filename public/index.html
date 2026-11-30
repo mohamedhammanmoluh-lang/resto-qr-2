@@ -27,14 +27,14 @@ input{font:inherit;padding:9px;border-radius:10px;border:1px solid var(--bd);bac
 <script>
 const $=s=>document.querySelector(s),F=n=>Number(n).toLocaleString("fr-FR")+" FCFA";
 function el(t,a,...k){const e=document.createElement(t);for(const x in a||{}){if(x==="on")for(const ev in a.on)e.addEventListener(ev,a.on[ev]);else if(x==="cls")e.className=a[x];else e.setAttribute(x,a[x])}k.flat().forEach(c=>e.append(c==null?"":c));return e}
-let menu=[],tables=20,orders=[],mine=[],cart={},seen=new Set(),seenN=new Set(),first=true,audio=null,snd=false,wl=null;
+let brand={name:"",logo:0},menu=[],tables=20,orders=[],mine=[],cart={},seen=new Set(),seenN=new Set(),first=true,audio=null,snd=false,wl=null;
 const pin=()=>sessionStorage.getItem("pin")||"",view=()=>location.hash.slice(1)||"accueil",isStaff=()=>["cuisine","serveur","admin"].includes(view());
 const img=m=>m.photo?el("img",{cls:"ph",src:"/api/photo/"+m.id+"?v="+m.photo,alt:m.name,loading:"lazy"}):"";
 const toast=t=>{$("#msg").replaceChildren(el("span",{},t));setTimeout(()=>$("#msg").replaceChildren(),2500)};
 async function api(p,o={}){const r=await fetch("/api"+p,{method:o.method||"GET",headers:{"Content-Type":"application/json","x-pin":pin()},body:o.body?JSON.stringify(o.body):undefined});
  const j=await r.json().catch(()=>({}));if(r.status===401){sessionStorage.removeItem("pin");render();throw new Error(j.error)}if(!r.ok)throw new Error(j.error||"Erreur");return j}
 const act=(p,o)=>api(p,o).then(refresh).catch(e=>toast(e.message));
-async function refresh(){try{const m=await api("/menu");menu=m.menu;tables=m.tables;const v=view();
+async function refresh(){try{const m=await api("/menu");menu=m.menu;tables=m.tables;brand=m.brand||brand;document.title=brand.name||"Commande par QR code";const v=view();
  if(v.startsWith("menu-"))mine=await api("/orders/table/"+(+v.slice(5)||1));
  else if(isStaff()&&pin()){orders=await api("/staff/orders");
   const nw=orders.filter(o=>o.status==="new"&&!seenN.has(o.id)),rd=orders.filter(o=>o.status==="ready"&&!seen.has(o.id));
@@ -55,12 +55,12 @@ function render(){const v=view();let c;
  if(v.startsWith("menu-"))c=client(+v.slice(5)||1);
  else{c=!isStaff()?accueil():!pin()?login():v==="cuisine"?cuisine():v==="serveur"?serveur():admin();c.unshift(nav())}
  $("#app").replaceChildren(...c);if(v==="admin"&&pin())drawQR()}
-function accueil(){return[el("h1",{},"Commande par QR code"),el("p",{cls:"mu"},"Les clients scannent le QR code de leur table. Le personnel utilise Cuisine, Serveur et Admin.")]}
+function accueil(){return[brandHead(),el("h1",{},brand.name||"Commande par QR code"),el("p",{cls:"mu"},"Les clients scannent le QR code de leur table. Le personnel utilise Cuisine, Serveur et Admin.")]}
 function login(){const i=el("input",{type:"password",placeholder:"Code d'accès",inputmode:"numeric"});
  return[el("h1",{},"Accès personnel"),el("div",{cls:"card"},i," ",el("button",{cls:"btn p",on:{click:()=>{sessionStorage.setItem("pin",i.value);refresh()}}},"Entrer"))]}
 function client(n){const cats=[...new Set(menu.map(m=>m.cat||"Plats"))];
  const tot=menu.reduce((s,m)=>s+(cart[m.id]||0)*m.price,0),cnt=Object.values(cart).reduce((a,b)=>a+b,0);
- const out=[el("h1",{},"Table "+n),el("p",{cls:"mu"},"Choisissez vos plats puis appuyez sur Commander.")];
+ const out=[brandHead(),el("h1",{},"Table "+n),el("p",{cls:"mu"},"Choisissez vos plats puis appuyez sur Commander.")];
  if(n>tables)out.push(el("p",{cls:"mu"},"Cette table n'existe pas."));
  cats.forEach(k=>{out.push(el("h2",{},k));menu.filter(m=>(m.cat||"Plats")===k).forEach(m=>out.push(el("div",{cls:"card row"+(m.soldout?" sold":"")},
   el("div",{style:"display:flex;gap:10px;align-items:center"},img(m),el("div",{},el("b",{},m.name),el("div",{cls:"mu"},m.soldout?"Épuisé":F(m.price)))),
@@ -79,8 +79,9 @@ function serveur(){const l=orders.filter(o=>o.status==="ready");
   el("div",{cls:"row"},el("b",{},"Table "+o.table+" — à servir"),el("span",{cls:"mu"},hm(o.ts))),...o.items.map(i=>el("div",{},i.q+" × "+i.n)),
   el("button",{cls:"btn p",style:"margin-top:8px",on:{click:()=>st(o.id,"served")}},"Servie")))]}
 function admin(){const d0=new Date().setHours(0,0,0,0),td=orders.filter(o=>o.ts>=d0),sum=td.reduce((s,o)=>s+o.total,0);
- const n=el("input",{type:"number",min:1,max:300,value:tables,style:"width:90px"}),nm=el("input",{placeholder:"Plat"}),pr=el("input",{type:"number",placeholder:"Prix",style:"width:90px"}),ct=el("input",{placeholder:"Catégorie",style:"width:120px"});
+ const n=el("input",{type:"number",min:1,max:300,value:tables,style:"width:90px"}),nm=el("input",{placeholder:"Plat"}),pr=el("input",{type:"number",placeholder:"Prix",style:"width:90px"}),ct=el("input",{placeholder:"Catégorie",style:"width:120px"}),bn=el("input",{placeholder:"Nom du restaurant",value:brand.name||"",style:"flex:1;min-width:160px"});
  return[el("h1",{},"Admin"),el("div",{cls:"card"},el("b",{},"Aujourd'hui : "+td.length+" commandes · "+F(sum))),
+ el("h2",{},"Restaurant"),el("div",{cls:"card"},brandHead(),el("div",{style:"display:flex;gap:6px;flex-wrap:wrap;align-items:center"},bn,el("button",{cls:"btn p",on:{click:()=>act("/admin/brand",{method:"PUT",body:{name:bn.value}})}},"Enregistrer le nom"),logoBtn())),
  el("h2",{},"Tables"),el("div",{},n," ",el("button",{cls:"btn p",on:{click:()=>act("/admin/tables",{method:"PUT",body:{tables:+n.value}})}},"Appliquer")),
  el("h2",{},"Menu"),el("div",{cls:"card"},el("div",{style:"display:flex;gap:6px;flex-wrap:wrap"},nm,pr,ct,el("button",{cls:"btn p",on:{click:()=>nm.value&&pr.value&&act("/admin/menu",{method:"POST",body:{name:nm.value,price:+pr.value,cat:ct.value}})}},"Ajouter"))),
  ...menu.map(m=>{const p=el("input",{type:"number",value:m.price,style:"width:90px"});
@@ -90,10 +91,18 @@ function admin(){const d0=new Date().setHours(0,0,0,0),td=orders.filter(o=>o.ts>
   el("button",{cls:"btn d",on:{click:()=>confirm("Supprimer ?")&&act("/admin/menu/"+m.id,{method:"DELETE"})}},"✕")))}),
  el("h2",{cls:"noprint"},"QR codes des tables"),el("button",{cls:"btn noprint",on:{click:()=>print()}},"Imprimer les QR codes"),
  el("div",{cls:"qrs",style:"margin-top:10px"},Array.from({length:tables},(_,i)=>el("div",{cls:"qrc"},el("div",{"data-t":i+1}),el("b",{},"Table "+(i+1)))))]}
-function shrink(file){return new Promise((ok,ko)=>{const im=new Image(),u=URL.createObjectURL(file);
- im.onload=()=>{const s=Math.min(1,640/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);
-  c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):ko(new Error("Image illisible")),"image/jpeg",0.75)};
+function shrink(file,max=640,type="image/jpeg"){return new Promise((ok,ko)=>{const im=new Image(),u=URL.createObjectURL(file);
+ im.onload=()=>{const s=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);
+  c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):ko(new Error("Image illisible")),type,0.8)};
  im.onerror=()=>ko(new Error("Image illisible"));im.src=u})}
+const brandHead=()=>brand.logo||brand.name?el("div",{style:"display:flex;align-items:center;gap:12px;margin-bottom:10px"},brand.logo?el("img",{src:"/api/photo/brand-logo?v="+brand.logo,alt:"",style:"height:56px;max-width:140px;object-fit:contain;border-radius:8px"}):"",brand.name?el("b",{style:"font-size:20px"},brand.name):""):"";
+function logoBtn(){const f=el("input",{type:"file",accept:"image/*",style:"display:none"});
+ f.addEventListener("change",async()=>{const file=f.files[0];if(!file)return;
+  try{toast("Envoi du logo...");const b=await shrink(file,400,"image/png");
+   const r=await fetch("/api/admin/brand/logo",{method:"PUT",headers:{"Content-Type":"image/png","x-pin":pin()},body:b});
+   if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||"Échec de l'envoi");toast("Logo enregistré ✔");refresh()}
+  catch(e){toast(e.message||"Logo refusé")}});
+ return[f,el("button",{cls:"btn",on:{click:()=>f.click()}},brand.logo?"Changer le logo":"Ajouter le logo"),brand.logo?el("button",{cls:"btn d",on:{click:()=>act("/admin/brand/logo",{method:"DELETE"})}},"Retirer"):""]}
 function photoBtn(m){const f=el("input",{type:"file",accept:"image/*",style:"display:none"});
  f.addEventListener("change",async()=>{const file=f.files[0];if(!file)return;
   try{toast("Envoi de la photo...");const b=await shrink(file);
