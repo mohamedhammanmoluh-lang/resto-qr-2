@@ -22,15 +22,19 @@ async function delPhoto(id){if(pool)await pool.query("delete from photos where i
 const clients=new Set(),ping=()=>clients.forEach(r=>r.write("data: change\n\n"));
 setInterval(()=>clients.forEach(r=>r.write(": hb\n\n")),25000);
 const changed=async()=>{await save();ping()};
-const app=express();app.use(express.json({limit:"50kb"}));app.use(express.static(path.join(__dirname,"public")));
+const app=express();app.set("trust proxy",true);app.disable("x-powered-by");app.use(express.json({limit:"50kb"}));app.use(express.static(path.join(__dirname,"public")));
 app.get("/health",(q,r)=>r.send("ok"));
+app.get("/personnel",(q,r)=>r.sendFile(path.join(__dirname,"public","index.html")));
 app.get("/events",(q,r)=>{r.set({"Content-Type":"text/event-stream","Cache-Control":"no-cache",Connection:"keep-alive"});r.flushHeaders();r.write("retry: 3000\n\n");clients.add(r);q.on("close",()=>clients.delete(r))});
 const pin=q=>q.get("x-pin")||"";
-const staff=(q,r,n)=>[STAFF,ADMIN].includes(pin(q))?n():r.status(401).json({error:"Code incorrect"});
-const admin=(q,r,n)=>pin(q)===ADMIN?n():r.status(401).json({error:"Code admin incorrect"});
+const fails=new Map(),locked=q=>{const f=(fails.get(q.ip)||[]).filter(t=>Date.now()-t<600000);fails.set(q.ip,f);return f.length>=10},
+ bad=(q,r,m)=>{const f=fails.get(q.ip)||[];f.push(Date.now());fails.set(q.ip,f);r.status(401).json({error:m})},
+ LOCK={error:"Trop d'essais, réessayez dans 10 minutes"};
+const staff=(q,r,n)=>locked(q)?r.status(429).json(LOCK):[STAFF,ADMIN].includes(pin(q))?n():bad(q,r,"Code incorrect");
+const admin=(q,r,n)=>locked(q)?r.status(429).json(LOCK):pin(q)===ADMIN?n():bad(q,r,"Code admin incorrect");
 const hits=new Map();
 app.get("/api/menu",(q,r)=>r.json({tables:S.tables,menu:S.menu,brand:S.brand,catOrder:S.catOrder||[]}));
-app.get("/api/orders/table/:n",(q,r)=>r.json(S.orders.filter(o=>o.table===+q.params.n&&o.status!=="served").slice(-3).map(({id,total,status})=>({id,total,status}))));
+app.get("/api/orders/table/:n",(q,r)=>r.json(S.orders.filter(o=>o.table===+q.params.n&&!o.kind&&o.status!=="served"&&o.status!=="cancelled").slice(-3).map(({id,total,status})=>({id,total,status}))));
 app.post("/api/orders",async(q,r)=>{
  const now=Date.now(),k=q.ip,h=(hits.get(k)||[]).filter(t=>now-t<60000);
  if(h.length>=6)return r.status(429).json({error:"Trop de commandes, patientez une minute"});
@@ -42,10 +46,16 @@ app.post("/api/orders",async(q,r)=>{
   lines.push({n:m.name,q:n,p:m.price});total+=m.price*n}
  if(!lines.length)return r.status(400).json({error:"Commande vide"});
  h.push(now);hits.set(k,h);
- S.orders.push({id:crypto.randomUUID(),table:t,items:lines,total,status:"new",ts:now});await changed();r.json({ok:true})});
+ S.orders.push({id:crypto.randomUUID(),table:t,items:lines,total,note:String(q.body.note||"").trim().slice(0,140),status:"new",ts:now});await changed();r.json({ok:true})});
+const chits=new Map();
+app.post("/api/calls",(q,r)=>{const t=+q.body.table,kind=q.body.kind,now=Date.now(),k=q.ip+":"+t,h=(chits.get(k)||[]).filter(x=>now-x<60000);
+ if(!(t>=1&&t<=S.tables)||!["serveur","addition"].includes(kind))return r.status(400).json({error:"Invalide"});
+ if(h.length>=3)return r.status(429).json({error:"Patientez un instant"});
+ h.push(now);chits.set(k,h);S.orders.push({id:crypto.randomUUID(),table:t,items:[],total:0,kind,status:"new",ts:now});changed().then(()=>r.json({ok:true}))});
+app.get("/api/admin/orders",admin,(q,r)=>r.json(S.orders));
 app.get("/api/staff/orders",staff,(q,r)=>r.json(S.orders.slice(-400)));
 app.post("/api/staff/orders/:id/status",staff,async(q,r)=>{const o=S.orders.find(x=>x.id===q.params.id);
- if(!o||!["new","prep","ready","served"].includes(q.body.status))return r.status(400).json({error:"Invalide"});
+ if(!o||!["new","prep","ready","served","cancelled"].includes(q.body.status))return r.status(400).json({error:"Invalide"});
  o.status=q.body.status;await changed();r.json({ok:true})});
 app.put("/api/admin/tables",admin,async(q,r)=>{S.tables=Math.min(300,Math.max(1,Math.floor(+q.body.tables)||1));await changed();r.json({ok:true})});
 app.post("/api/admin/menu",admin,async(q,r)=>{const{name,price,cat}=q.body;if(!name||!(+price>=0))return r.status(400).json({error:"Invalide"});
