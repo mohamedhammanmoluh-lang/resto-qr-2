@@ -29,7 +29,7 @@ const pin=q=>q.get("x-pin")||"";
 const staff=(q,r,n)=>[STAFF,ADMIN].includes(pin(q))?n():r.status(401).json({error:"Code incorrect"});
 const admin=(q,r,n)=>pin(q)===ADMIN?n():r.status(401).json({error:"Code admin incorrect"});
 const hits=new Map();
-app.get("/api/menu",(q,r)=>r.json({tables:S.tables,menu:S.menu,brand:S.brand}));
+app.get("/api/menu",(q,r)=>r.json({tables:S.tables,menu:S.menu,brand:S.brand,catOrder:S.catOrder||[]}));
 app.get("/api/orders/table/:n",(q,r)=>r.json(S.orders.filter(o=>o.table===+q.params.n&&o.status!=="served").slice(-3).map(({id,total,status})=>({id,total,status}))));
 app.post("/api/orders",async(q,r)=>{
  const now=Date.now(),k=q.ip,h=(hits.get(k)||[]).filter(t=>now-t<60000);
@@ -52,6 +52,7 @@ app.post("/api/admin/menu",admin,async(q,r)=>{const{name,price,cat}=q.body;if(!n
  S.menu.push({id:crypto.randomUUID().slice(0,8),name:String(name).slice(0,60),price:+price,cat:String(cat||"Plats").slice(0,30),soldout:false});await changed();r.json({ok:true})});
 app.put("/api/admin/menu/:id",admin,async(q,r)=>{const m=S.menu.find(x=>x.id===q.params.id);if(!m)return r.status(404).json({error:"Introuvable"});
  if(q.body.price!==undefined)m.price=+q.body.price;if(q.body.soldout!==undefined)m.soldout=!!q.body.soldout;await changed();r.json({ok:true})});
+app.put("/api/admin/cats",admin,async(q,r)=>{S.catOrder=Array.isArray(q.body.order)?q.body.order.map(x=>String(x).slice(0,30)).slice(0,40):[];await changed();r.json({ok:true})});
 const BF={name:60,slogan:120,hours:80,phone:30,whatsapp:30,maps:300,address:160,instagram:200,tiktok:200,facebook:200},LINKS=["maps","instagram","tiktok","facebook"];
 app.put("/api/admin/brand",admin,async(q,r)=>{const b=q.body||{};
  for(const k in BF){if(typeof b[k]!=="string")continue;const v=b[k].trim().slice(0,BF[k]);if(LINKS.includes(k)&&v&&!/^https?:\/\//i.test(v))continue;S.brand[k]=v}
