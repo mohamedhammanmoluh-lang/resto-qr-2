@@ -52,11 +52,20 @@ app.post("/api/admin/menu",admin,async(q,r)=>{const{name,price,cat}=q.body;if(!n
  S.menu.push({id:crypto.randomUUID().slice(0,8),name:String(name).slice(0,60),price:+price,cat:String(cat||"Plats").slice(0,30),soldout:false});await changed();r.json({ok:true})});
 app.put("/api/admin/menu/:id",admin,async(q,r)=>{const m=S.menu.find(x=>x.id===q.params.id);if(!m)return r.status(404).json({error:"Introuvable"});
  if(q.body.price!==undefined)m.price=+q.body.price;if(q.body.soldout!==undefined)m.soldout=!!q.body.soldout;await changed();r.json({ok:true})});
-app.put("/api/admin/brand",admin,async(q,r)=>{S.brand.name=String(q.body.name||"").trim().slice(0,60);await changed();r.json({ok:true})});
+const BF={name:60,slogan:120,hours:80,phone:30,whatsapp:30,maps:300,address:160,instagram:200,tiktok:200,facebook:200},LINKS=["maps","instagram","tiktok","facebook"];
+app.put("/api/admin/brand",admin,async(q,r)=>{const b=q.body||{};
+ for(const k in BF){if(typeof b[k]!=="string")continue;const v=b[k].trim().slice(0,BF[k]);if(LINKS.includes(k)&&v&&!/^https?:\/\//i.test(v))continue;S.brand[k]=v}
+ if(typeof b.color==="string"&&/^#[0-9a-fA-F]{6}$/.test(b.color))S.brand.color=b.color;
+ if(Array.isArray(b.featured))S.brand.featured=b.featured.filter(id=>S.menu.some(m=>m.id===id)).slice(0,8);
+ await changed();r.json({ok:true})});
 app.put("/api/admin/brand/logo",admin,express.raw({type:["image/png","image/jpeg"],limit:"900kb"}),async(q,r)=>{const b=q.body,png=Buffer.isBuffer(b)&&b[0]===0x89&&b[1]===0x50,jpg=Buffer.isBuffer(b)&&b[0]===0xFF&&b[1]===0xD8;
  if(!(png||jpg)||b.length<100)return r.status(400).json({error:"Logo invalide"});
  await putPhoto("brand-logo",b);S.brand.logo=Date.now();await changed();r.json({ok:true})});
 app.delete("/api/admin/brand/logo",admin,async(q,r)=>{await delPhoto("brand-logo");S.brand.logo=0;await changed();r.json({ok:true})});
+app.put("/api/admin/brand/cover",admin,express.raw({type:["image/png","image/jpeg"],limit:"900kb"}),async(q,r)=>{const b=q.body,png=Buffer.isBuffer(b)&&b[0]===0x89&&b[1]===0x50,jpg=Buffer.isBuffer(b)&&b[0]===0xFF&&b[1]===0xD8;
+ if(!(png||jpg)||b.length<100)return r.status(400).json({error:"Image invalide"});
+ await putPhoto("brand-cover",b);S.brand.cover=Date.now();await changed();r.json({ok:true})});
+app.delete("/api/admin/brand/cover",admin,async(q,r)=>{await delPhoto("brand-cover");S.brand.cover=0;await changed();r.json({ok:true})});
 app.get("/api/photo/:id",async(q,r)=>{if(!safe(q.params.id))return r.sendStatus(400);try{const b=await getPhoto(q.params.id);if(!b)return r.sendStatus(404);r.set({"Content-Type":b[0]===0x89?"image/png":"image/jpeg","Cache-Control":"public, max-age=31536000, immutable"});r.send(b)}catch(e){r.sendStatus(500)}});
 app.put("/api/admin/menu/:id/photo",admin,express.raw({type:"image/jpeg",limit:"900kb"}),async(q,r)=>{const m=S.menu.find(x=>x.id===q.params.id),b=q.body;
  if(!m||!safe(m.id)||!Buffer.isBuffer(b)||b.length<100||b[0]!==0xFF||b[1]!==0xD8)return r.status(400).json({error:"Photo invalide"});
@@ -64,4 +73,4 @@ app.put("/api/admin/menu/:id/photo",admin,express.raw({type:"image/jpeg",limit:"
 app.delete("/api/admin/menu/:id/photo",admin,async(q,r)=>{const m=S.menu.find(x=>x.id===q.params.id);if(!m)return r.status(404).json({error:"Introuvable"});
  await delPhoto(m.id);delete m.photo;await changed();r.json({ok:true})});
 app.delete("/api/admin/menu/:id",admin,async(q,r)=>{if(safe(q.params.id))await delPhoto(q.params.id).catch(()=>{});S.menu=S.menu.filter(x=>x.id!==q.params.id);await changed();r.json({ok:true})});
-load().then(()=>{S.brand=S.brand||{name:"",logo:0};app.listen(PORT,()=>console.log("Resto QR sur le port "+PORT))});
+load().then(()=>{S.brand=Object.assign({name:"",logo:0,cover:0,slogan:"",hours:"",phone:"",whatsapp:"",maps:"",address:"",color:"#C8421E",featured:[],instagram:"",tiktok:"",facebook:""},S.brand||{});app.listen(PORT,()=>console.log("Resto QR sur le port "+PORT))});
