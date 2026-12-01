@@ -49,7 +49,7 @@ app.post("/api/staff/orders/:id/status",staff,async(q,r)=>{const o=S.orders.find
  o.status=q.body.status;await changed();r.json({ok:true})});
 app.put("/api/admin/tables",admin,async(q,r)=>{S.tables=Math.min(300,Math.max(1,Math.floor(+q.body.tables)||1));await changed();r.json({ok:true})});
 app.post("/api/admin/menu",admin,async(q,r)=>{const{name,price,cat}=q.body;if(!name||!(+price>=0))return r.status(400).json({error:"Invalide"});
- S.menu.push({id:crypto.randomUUID().slice(0,8),name:String(name).slice(0,60),price:+price,cat:String(cat||"Plats").slice(0,30),soldout:false});await changed();r.json({ok:true})});
+ const nid=crypto.randomUUID().slice(0,8);if(q.body.featured)S.brand.featured=[...S.brand.featured,nid].slice(-8);S.menu.push({id:nid,name:String(name).slice(0,60),price:+price,cat:String(cat||"Plats").slice(0,30),soldout:false});await changed();r.json({ok:true})});
 app.put("/api/admin/menu/:id",admin,async(q,r)=>{const m=S.menu.find(x=>x.id===q.params.id);if(!m)return r.status(404).json({error:"Introuvable"});
  if(q.body.price!==undefined)m.price=+q.body.price;if(q.body.soldout!==undefined)m.soldout=!!q.body.soldout;await changed();r.json({ok:true})});
 app.put("/api/admin/cats",admin,async(q,r)=>{S.catOrder=Array.isArray(q.body.order)?q.body.order.map(x=>String(x).slice(0,30)).slice(0,40):[];await changed();r.json({ok:true})});
