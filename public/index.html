@@ -52,7 +52,7 @@ function enableSound(){try{audio=audio||new(window.AudioContext||window.webkitAu
 document.addEventListener("visibilitychange",()=>{if(snd&&document.visibilityState==="visible")keepAwake()});
 function notify(t){const a=$("#alert");a.textContent="🔔 "+t;a.style.display="block";beep(3);navigator.vibrate&&navigator.vibrate([200,100,200])}
 const soundBar=()=>snd?el("p",{cls:"mu"},"🔔 Son activé · écran maintenu allumé"):el("button",{cls:"btn p",style:"width:100%;margin:8px 0",on:{click:enableSound}},"🔔 Activer le son et garder l'écran allumé");
-function nav(){const v=view();return el("nav",{cls:"noprint"},[["cuisine","Cuisine"],["serveur","Serveur"],["admin","Admin"]].map(([h,l])=>el("a",{href:"#"+h,cls:v===h?"on":""},l)))}
+function nav(){const v=view();return el("nav",{cls:"noprint"},[["cuisine","Cuisine"],["serveur","Serveur"],["admin","Admin"]].map(([h,l])=>el("a",{href:"#"+h,cls:v===h?"on":""},l)),el("a",{href:"/#bienvenue-1"},"Client (test)"))}
 function render(){const v=view();let c;
  if(v.startsWith("menu"))c=client(+v.slice(5)||0);
  else if(!isStaff())c=vitrine(v.startsWith("bienvenue")?+v.slice(10)||0:0);
