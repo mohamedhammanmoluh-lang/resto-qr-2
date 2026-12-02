@@ -46,7 +46,8 @@ async function refresh(){try{const m=await api("/menu");menu=m.menu;tables=m.tab
   orders.forEach(o=>{if(o.status==="new")seenN.add(o.id);if(o.status==="ready")seen.add(o.id)});first=false}}catch(e){}
  if(!(document.activeElement&&document.activeElement.tagName==="INPUT"))render()}
 addEventListener("hashchange",()=>{cart={};refresh()});
-const es=new EventSource("/events");es.onmessage=refresh;
+try{const es=new EventSource("/events");es.onmessage=refresh}catch(e){}
+setInterval(()=>{if(isStaff()&&document.visibilityState==="visible")refresh()},20000);
 function beep(n){if(!audio)return;for(let i=0;i<n;i++){const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*0.32;o.frequency.value=880;g.gain.value=0.3;o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+0.2)}}
 async function keepAwake(){try{if("wakeLock" in navigator)wl=await navigator.wakeLock.request("screen")}catch(e){}}
 function enableSound(){try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();audio.resume&&audio.resume()}catch(e){}snd=true;beep(1);keepAwake();render()}
