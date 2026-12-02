@@ -57,6 +57,16 @@ app.get("/api/staff/orders",staff,(q,r)=>r.json(S.orders.slice(-400)));
 app.post("/api/staff/orders/:id/status",staff,async(q,r)=>{const o=S.orders.find(x=>x.id===q.params.id);
  if(!o||!["new","prep","ready","served","cancelled"].includes(q.body.status))return r.status(400).json({error:"Invalide"});
  o.status=q.body.status;await changed();r.json({ok:true})});
+let TZ=process.env.RESTO_TZ||"Africa/Douala";try{new Intl.DateTimeFormat("en-CA",{timeZone:TZ})}catch(e){TZ="UTC"}
+const bday=(ts,h)=>new Intl.DateTimeFormat("en-CA",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(ts-h*3600000));
+app.get("/api/admin/stats",admin,(q,r)=>{const h=S.dayStart||0,ok=o=>!o.kind&&o.status!=="cancelled",by={};
+ S.orders.filter(ok).forEach(o=>{const k=bday(o.ts,h),d=by[k]=by[k]||{total:0,count:0,items:{}};d.total+=o.total;d.count++;o.items.forEach(i=>{d.items[i.n]=(d.items[i.n]||0)+i.q})});
+ const today=bday(Date.now(),h),t=new Date(today+"T12:00:00Z"),dow=(t.getUTCDay()+6)%7,names=["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"];
+ const week=names.map((label,i)=>{const k=new Date(t.getTime()+(i-dow)*864e5).toISOString().slice(0,10),x=by[k]||{total:0,count:0};return{key:k,label,total:x.total,count:x.count,today:k===today,future:k>today}});
+ const td=by[today]||{total:0,count:0,items:{}};
+ r.json({today,dayStart:h,tz:TZ,week,weekTotal:week.reduce((a,d)=>a+d.total,0),todayTotal:td.total,todayCount:td.count,
+  top:Object.entries(td.items).sort((a,b)=>b[1]-a[1]).slice(0,5),live:S.orders.filter(o=>ok(o)&&o.status!=="served").slice(-8).reverse()})});
+app.put("/api/admin/settings",admin,async(q,r)=>{const h=Math.floor(+q.body.dayStart);if(h>=0&&h<=12)S.dayStart=h;await changed();r.json({ok:true})});
 app.put("/api/admin/tables",admin,async(q,r)=>{S.tables=Math.min(300,Math.max(1,Math.floor(+q.body.tables)||1));await changed();r.json({ok:true})});
 app.post("/api/admin/menu",admin,async(q,r)=>{const{name,price,cat}=q.body;if(!name||!(+price>=0))return r.status(400).json({error:"Invalide"});
  const nid=crypto.randomUUID().slice(0,8);if(q.body.featured)S.brand.featured=[...S.brand.featured,nid].slice(-8);S.menu.push({id:nid,name:String(name).slice(0,60),price:+price,cat:String(cat||"Plats").slice(0,30),soldout:false});await changed();r.json({ok:true})});
