@@ -46,14 +46,18 @@ app.post("/api/orders",async(q,r)=>{
   lines.push({n:m.name,q:n,p:m.price});total+=m.price*n}
  if(!lines.length)return r.status(400).json({error:"Commande vide"});
  h.push(now);hits.set(k,h);
- S.orders.push({id:crypto.randomUUID(),table:t,items:lines,total,note:String(q.body.note||"").trim().slice(0,140),status:"new",ts:now});await changed();r.json({ok:true})});
+ const oid=crypto.randomUUID(),token=crypto.randomBytes(12).toString("hex");S.orders.push({id:oid,token,table:t,items:lines,total,note:String(q.body.note||"").trim().slice(0,140),status:"new",ts:now});await changed();r.json({ok:true,id:oid,token})});
+app.post("/api/orders/:id/cancel",async(q,r)=>{const o=S.orders.find(x=>x.id===q.params.id),tk=q.body&&q.body.token;
+ if(!o||o.kind||!tk||o.token!==tk)return r.status(403).json({error:"Annulation impossible"});
+ if(o.status!=="new")return r.status(409).json({error:"La cuisine a déjà commencé. Appelez un serveur."});
+ o.status="cancelled";await changed();r.json({ok:true})});
 const chits=new Map();
 app.post("/api/calls",(q,r)=>{const t=+q.body.table,kind=q.body.kind,now=Date.now(),k=q.ip+":"+t,h=(chits.get(k)||[]).filter(x=>now-x<60000);
  if(!(t>=1&&t<=S.tables)||!["serveur","addition"].includes(kind))return r.status(400).json({error:"Invalide"});
  if(h.length>=3)return r.status(429).json({error:"Patientez un instant"});
  h.push(now);chits.set(k,h);S.orders.push({id:crypto.randomUUID(),table:t,items:[],total:0,kind,status:"new",ts:now});changed().then(()=>r.json({ok:true}))});
-app.get("/api/admin/orders",admin,(q,r)=>r.json(S.orders));
-app.get("/api/staff/orders",staff,(q,r)=>r.json(S.orders.slice(-400)));
+app.get("/api/admin/orders",admin,(q,r)=>r.json(S.orders.map(({token,...o})=>o)));
+app.get("/api/staff/orders",staff,(q,r)=>r.json(S.orders.slice(-400).map(({token,...o})=>o)));
 app.post("/api/staff/orders/:id/status",staff,async(q,r)=>{const o=S.orders.find(x=>x.id===q.params.id);
  if(!o||!["new","prep","ready","served","cancelled"].includes(q.body.status))return r.status(400).json({error:"Invalide"});
  o.status=q.body.status;await changed();r.json({ok:true})});
@@ -65,8 +69,13 @@ app.get("/api/admin/stats",admin,(q,r)=>{const h=S.dayStart||0,ok=o=>!o.kind&&o.
  const week=names.map((label,i)=>{const k=new Date(t.getTime()+(i-dow)*864e5).toISOString().slice(0,10),x=by[k]||{total:0,count:0};return{key:k,label,total:x.total,count:x.count,today:k===today,future:k>today}});
  const td=by[today]||{total:0,count:0,items:{}};
  r.json({today,dayStart:h,tz:TZ,week,weekTotal:week.reduce((a,d)=>a+d.total,0),todayTotal:td.total,todayCount:td.count,
-  top:Object.entries(td.items).sort((a,b)=>b[1]-a[1]).slice(0,5),live:S.orders.filter(o=>ok(o)&&o.status!=="served").slice(-8).reverse()})});
+  top:Object.entries(td.items).sort((a,b)=>b[1]-a[1]).slice(0,5),live:S.orders.filter(o=>ok(o)&&o.status!=="served").slice(-8).reverse().map(({token,...o})=>o)})});
 app.put("/api/admin/settings",admin,async(q,r)=>{const h=Math.floor(+q.body.dayStart);if(h>=0&&h<=12)S.dayStart=h;await changed();r.json({ok:true})});
+app.delete("/api/admin/orders",admin,async(q,r)=>{const scope=q.body&&q.body.scope;
+ if(scope==="all")S.orders=[];
+ else if(scope==="week"){const h=S.dayStart||0,t=new Date(bday(Date.now(),h)+"T12:00:00Z"),dow=(t.getUTCDay()+6)%7,keys=new Set([...Array(7)].map((_,i)=>new Date(t.getTime()+(i-dow)*864e5).toISOString().slice(0,10)));S.orders=S.orders.filter(o=>!keys.has(bday(o.ts,h)))}
+ else return r.status(400).json({error:"Invalide"});
+ await changed();r.json({ok:true})});
 app.put("/api/admin/tables",admin,async(q,r)=>{S.tables=Math.min(300,Math.max(1,Math.floor(+q.body.tables)||1));await changed();r.json({ok:true})});
 app.post("/api/admin/menu",admin,async(q,r)=>{const{name,price,cat}=q.body;if(!name||!(+price>=0))return r.status(400).json({error:"Invalide"});
  const nid=crypto.randomUUID().slice(0,8);if(q.body.featured)S.brand.featured=[...S.brand.featured,nid].slice(-8);S.menu.push({id:nid,name:String(name).slice(0,60),price:+price,cat:String(cat||"Plats").slice(0,30),soldout:false});await changed();r.json({ok:true})});
