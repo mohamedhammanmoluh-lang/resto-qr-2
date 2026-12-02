@@ -38,7 +38,7 @@ async function api(p,o={}){const r=await fetch("/api"+p,{method:o.method||"GET",
 const act=(p,o)=>api(p,o).then(refresh).catch(e=>toast(e.message));
 async function refresh(){try{const m=await api("/menu");menu=m.menu;tables=m.tables;brand=Object.assign({},brand,m.brand||{});catOrder=m.catOrder||[];applyTheme();document.title=brand.name||"Commande par QR code";const v=view();
  if(v.startsWith("menu-"))mine=await api("/orders/table/"+(+v.slice(5)||1));
- else if(isStaff()&&pin()){orders=await api(v==="admin"?"/admin/orders":"/staff/orders");
+ else if(isStaff()&&pin()){if(v==="admin"){stats=await api("/admin/stats");orders=[]}else orders=await api("/staff/orders");
   const nw=orders.filter(o=>!o.kind&&o.status==="new"&&!seenN.has(o.id)),rd=orders.filter(o=>!o.kind&&o.status==="ready"&&!seen.has(o.id)),cl=orders.filter(o=>o.kind&&o.status==="new"&&!seenN.has(o.id));
   if(!first){if(v==="cuisine"&&nw.length)notify("Nouvelle commande · Table "+nw.map(o=>o.table).join(", "));
    if(v==="serveur"&&(rd.length||cl.length))notify(rd.length?"Table "+rd.map(o=>o.table).join(", ")+" · commande prête !":"Table "+cl.map(o=>o.table).join(", ")+" · appel client")}
@@ -61,7 +61,7 @@ function render(){const v=view();let c;
 function accueil(){return[brandHead(),el("h1",{},brand.name||"Commande par QR code"),el("p",{cls:"mu"},"Les clients scannent le QR code de leur table. Le personnel utilise Cuisine, Serveur et Admin.")]}
 function login(){const i=el("input",{type:"password",placeholder:"Code d'accès",inputmode:"numeric"});
  return[el("h1",{},"Accès personnel"),el("div",{cls:"card"},i," ",el("button",{cls:"btn p",on:{click:()=>{sessionStorage.setItem("pin",i.value);refresh()}}},"Entrer"))]}
-let catSel="",catOrder=[],noteTxt="";
+let catSel="",catOrder=[],noteTxt="",stats=null;
 function catList(){const all=[...new Set(menu.map(m=>m.cat||"Plats"))],rk=c=>{const i=catOrder.indexOf(c);if(i>=0)return i;const t=c.toLowerCase();return /entr[ée]e|starter/.test(t)?-1:/dessert/.test(t)?1e6:1000};return all.map((c,i)=>[c,i]).sort((a,b)=>rk(a[0])-rk(b[0])||a[1]-b[1]).map(x=>x[0])}
 const safeUrl=u=>/^https?:\/\//i.test(u||"")?u:"",digits=t=>String(t||"").replace(/[^\d+]/g,"");
 function applyTheme(){const c=/^#[0-9a-f]{6}$/i.test(brand.color)?brand.color:"#C8421E",x=parseInt(c.slice(1),16),l=(0.299*(x>>16)+0.587*(x>>8&255)+0.114*(x&255))/255,st=document.documentElement.style;st.setProperty("--ac",c);st.setProperty("--ak",l>0.6?"#1b1b18":"#fff")}
@@ -97,20 +97,26 @@ function client(n){const cats=catList();if(!cats.includes(catSel))catSel=cats[0]
  if(n)out.push(el("div",{style:"display:flex;gap:8px;margin:14px 0"},[["serveur","Appeler un serveur"],["addition","Demander l'addition"]].map(([k,t])=>el("button",{cls:"btn",style:"flex:1",on:{click:()=>api("/calls",{method:"POST",body:{table:n,kind:k}}).then(()=>toast("Un serveur arrive ✔")).catch(e=>toast(e instanceof TypeError?"Pas de connexion":e.message))}},t))));
  out.push(el("p",{},el("a",{href:"#bienvenue"+(n?"-"+n:""),cls:"mu"},"← Accueil")));
  return out}
-function dashboard(){const ok=o=>!o.kind&&o.status!=="cancelled",d0=new Date().setHours(0,0,0,0),day=864e5,
- today=orders.filter(o=>ok(o)&&o.ts>=d0),sum=today.reduce((t,o)=>t+o.total,0),
- days=[...Array(7)].map((_,i)=>{const a=d0-(6-i)*day;return orders.filter(o=>ok(o)&&o.ts>=a&&o.ts<a+day).reduce((t,o)=>t+o.total,0)}),mx=Math.max(1,...days),
- live=orders.filter(o=>ok(o)&&o.status!=="served").slice().reverse(),cnt={},lab={new:"Envoyée",prep:"En préparation",ready:"Prête"};
- today.forEach(o=>o.items.forEach(i=>{cnt[i.n]=(cnt[i.n]||0)+i.q}));
- const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).slice(0,5),tm=top.length?top[0][1]:1;
+function dashboard(){if(!stats)return el("p",{cls:"mu"},"Chargement du tableau de bord...");
+ const W=stats.week,mx=Math.max(1,...W.map(d=>d.total)),lab={new:"Envoyée",prep:"En préparation",ready:"Prête"},tm=stats.top.length?stats.top[0][1]:1,
+ full={Lun:"lundi",Mar:"mardi",Mer:"mercredi",Jeu:"jeudi",Ven:"vendredi",Sam:"samedi",Dim:"dimanche"},
+ dn=new Date(stats.today+"T12:00:00Z").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",timeZone:"UTC"}),
+ best=W.reduce((a,d)=>d.total>a.total?d:a,{total:0});
  return el("div",{},
+  el("p",{cls:"mu",style:"margin:0 0 8px"},dn.charAt(0).toUpperCase()+dn.slice(1)),
   el("div",{style:"background:#14140f;color:#fff;border-radius:18px;padding:16px;display:flex;justify-content:space-between;align-items:flex-end;gap:10px"},
-   el("div",{},el("div",{style:"color:#bbb;font-size:14px"},"Chiffre du jour"),el("div",{style:"font:700 32px Fraunces,Georgia,serif;color:var(--ac)"},F(sum))),
-   el("div",{"aria-label":"Ventes des 7 derniers jours",style:"display:flex;align-items:flex-end;gap:5px;height:60px"},days.map((v,i)=>el("div",{style:"width:12px;border-radius:4px;background:"+(i===6?"var(--ac)":"#666")+";height:"+Math.max(6,Math.round(v/mx*56))+"px"})))),
-  el("div",{style:"display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:10px"},
-   el("div",{cls:"card",style:"margin:0"},el("b",{},"En direct"),live.length?live.slice(0,8).map(o=>el("div",{style:"margin-top:8px"},el("div",{cls:"row"},el("span",{},"Table "+o.table),el("b",{},F(o.total))),el("div",{cls:"mu",style:"font-size:13px"},o.items.map(i=>i.q+" × "+i.n).join(", ")+" · "+lab[o.status]))):el("div",{cls:"mu"},"Aucune commande en cours")),
-   el("div",{cls:"card",style:"margin:0"},el("b",{},"Top des plats"),top.length?top.map(([n,q])=>el("div",{style:"margin-top:8px"},el("div",{cls:"row"},el("span",{style:"font-size:14px"},n),el("span",{cls:"mu"},q)),el("div",{style:"height:6px;border-radius:4px;background:var(--bd);margin-top:3px"},el("div",{style:"height:6px;border-radius:4px;background:var(--ac);width:"+Math.round(q/tm*100)+"%"})))):el("div",{cls:"mu"},"Pas encore de ventes"))),
-  el("div",{cls:"mu",style:"margin-top:6px"},today.length+" commande(s) aujourd'hui"))}
+   el("div",{},el("div",{style:"color:#bbb;font-size:14px"},"Chiffre du jour"),el("div",{style:"font:700 32px Fraunces,Georgia,serif;color:var(--ac)"},F(stats.todayTotal))),
+   el("div",{"aria-label":"Ventes de la semaine, du lundi au dimanche",style:"display:flex;align-items:flex-end;gap:6px"},W.map(d=>el("div",{style:"display:flex;flex-direction:column;align-items:center;gap:4px"},
+    el("div",{style:"width:14px;border-radius:4px;background:"+(d.today?"var(--ac)":"#666")+";opacity:"+(d.future?0.35:1)+";height:"+Math.max(6,Math.round(d.total/mx*52))+"px"}),
+    el("span",{style:"font-size:10px;color:"+(d.today?"#fff":"#aaa")},d.label[0]))))),
+  el("div",{cls:"card"},el("div",{cls:"row"},el("span",{},"Cette semaine (lun – dim)"),el("b",{},F(stats.weekTotal))),
+   best.total?el("div",{cls:"mu",style:"margin-top:4px"},"Meilleur jour : "+full[best.label]+" · "+F(best.total)):""),
+  el("div",{style:"display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px"},
+   el("div",{cls:"card",style:"margin:0"},el("b",{},"En direct"),stats.live.length?stats.live.map(o=>el("div",{style:"margin-top:8px"},el("div",{cls:"row"},el("span",{},"Table "+o.table),el("b",{},F(o.total))),el("div",{cls:"mu",style:"font-size:13px"},o.items.map(i=>i.q+" × "+i.n).join(", ")+" · "+lab[o.status]))):el("div",{cls:"mu"},"Aucune commande en cours")),
+   el("div",{cls:"card",style:"margin:0"},el("b",{},"Top des plats"),stats.top.length?stats.top.map(([n,q])=>el("div",{style:"margin-top:8px"},el("div",{cls:"row"},el("span",{style:"font-size:14px"},n),el("span",{cls:"mu"},q)),el("div",{style:"height:6px;border-radius:4px;background:var(--bd);margin-top:3px"},el("div",{style:"height:6px;border-radius:4px;background:var(--ac);width:"+Math.round(q/tm*100)+"%"})))):el("div",{cls:"mu"},"Pas encore de ventes"))),
+  el("div",{cls:"row",style:"margin-top:10px"},el("span",{cls:"mu"},stats.todayCount+" commande(s) aujourd'hui · la journée commence à"),
+   el("select",{"aria-label":"Début de la journée",style:"padding:8px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:inherit",on:{change:e=>act("/admin/settings",{method:"PUT",body:{dayStart:+e.target.value}})}},
+    [0,1,2,3,4,5,6].map(h=>el("option",h===stats.dayStart?{value:h,selected:""}:{value:h},h+" h")))))}
 function starBtn(m){const on=brand.featured.includes(m.id);return el("button",{cls:"btn"+(on?" p":""),on:{click:()=>act("/admin/brand",{method:"PUT",body:{featured:on?brand.featured.filter(x=>x!==m.id):[...brand.featured,m.id]}})}},on?"★ À l'accueil":"☆ À l'accueil")}
 function catAdmin(){const l=catList();if(!l.length)return el("p",{cls:"mu"},"Ajoutez d'abord des plats.");
  const mv=(i,d)=>{const o=l.slice(),j=i+d;if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];act("/admin/cats",{method:"PUT",body:{order:o}})};
